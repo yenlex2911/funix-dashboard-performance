@@ -657,6 +657,8 @@ def main():
     mkt_lead_types_by_month = {}
     mkt_lead_sources_by_day = {}
     mkt_lead_sources_by_month = {}
+    mkt_channel_lead_by_day = {}
+    mkt_channel_lead_by_month = {}
     for r in raw_lead_rows[1:]:
         if len(r) <= 10: continue
         if r[10].strip() != 'FUNiX Way': continue  # Col K strictly == 'FUNiX Way'
@@ -710,6 +712,12 @@ def main():
         if m_key not in mkt_lead_sources_by_month:
             mkt_lead_sources_by_month[m_key] = {}
         mkt_lead_sources_by_month[m_key][ch] = mkt_lead_sources_by_month[m_key].get(ch, 0) + 1
+
+        kenh_lead = get_mkt_channel(ch, mid)
+        mkt_channel_lead_by_day.setdefault(d_key, {})
+        mkt_channel_lead_by_day[d_key][kenh_lead] = mkt_channel_lead_by_day[d_key].get(kenh_lead, 0) + 1
+        mkt_channel_lead_by_month.setdefault(m_key, {})
+        mkt_channel_lead_by_month[m_key][kenh_lead] = mkt_channel_lead_by_month[m_key].get(kenh_lead, 0) + 1
 
     print(f"      -> Tổng hợp cơ cấu Loại Lead: {len(mkt_lead_types_by_month)} tháng và {len(mkt_lead_types_by_day)} ngày.")
     print(f"      -> Tổng hợp cơ cấu Nguồn Lead: {len(mkt_lead_sources_by_month)} tháng và {len(mkt_lead_sources_by_day)} ngày.")
@@ -968,6 +976,8 @@ def main():
             app_data_obj['mktLeadSourceRevByMonth'] = mkt_lead_source_rev_by_month
             app_data_obj['mktChannelRevByDay'] = mkt_channel_rev_by_day
             app_data_obj['mktChannelRevByMonth'] = mkt_channel_rev_by_month
+            app_data_obj['mktChannelLeadByDay'] = mkt_channel_lead_by_day
+            app_data_obj['mktChannelLeadByMonth'] = mkt_channel_lead_by_month
             app_data_obj['salesDataByMonth'] = sales_data_by_month
             app_data_obj['dtTransactionsByMonth'] = dt_transactions_by_month
             app_data_obj['p1ReportData'] = p1_data
