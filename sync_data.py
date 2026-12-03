@@ -630,7 +630,91 @@ def main():
             mkt_channel_rev_by_month[month_key][kenh_ch] = mkt_channel_rev_by_month[month_key].get(kenh_ch, 0) + so_tien
     print(f"      -> Nạp và chuẩn hóa thành công {total_valid_tx} giao dịch.")
 
-    # 5. Fetch Raw Lead & Build OLAP Bundle
+    # 5. Fetch Raw Lead & Build OLAP Bundle (override Lead & Rev metrics on Menu 2 & Menu 3 from Raw Lead + Doanh thu)
+    def ensure_mkt_bucket(d_dict, key, is_day=False):
+        if key not in d_dict:
+            d_dict[key] = {
+                ("date" if is_day else "month"): key,
+                "totalLead": 0, "seedingLead": 0, "qcLead": 0, "orgLead": 0, "referLead": 0,
+                "leadCL": 0, "leadCLQC": 0, "cost": 0, "revenueDate": 0, "revenueAll": 0,
+                "p0Lead": 0, "p0LeadCL": 0, "p0Cost": 0, "p0Rev": 0,
+                "p1Lead": 0, "p1LeadCL": 0, "p1Cost": 0, "p1Rev": 0,
+                "p2Lead": 0, "p2LeadCL": 0, "p2Cost": 0, "p2Rev": 0,
+                "p3Lead": 0, "p3LeadCL": 0, "p3Cost": 0, "p3Rev": 0,
+                "p4Lead": 0, "p4LeadCL": 0, "p4Cost": 0, "p4Rev": 0,
+                "otherLead": 0, "otherLeadCL": 0, "otherCost": 0, "otherRev": 0,
+                "seLead": 0, "seLeadCL": 0, "seCost": 0, "seRev": 0,
+                "daLead": 0, "daLeadCL": 0, "daCost": 0, "daRev": 0,
+                "xupLead": 0, "xupLeadCL": 0, "xupCost": 0, "xupRev": 0
+            }
+        return d_dict[key]
+
+    # Reset Lead & Rev fields in mkt_data_by_month and mkt_data_by_day (keep leadCL, cost, revenueDate from Lead upto date)
+    lead_rev_reset_keys = [
+        "totalLead", "seedingLead", "qcLead", "orgLead", "referLead", "revenueAll",
+        "p0Lead", "p0Rev", "p1Lead", "p1Rev", "p2Lead", "p2Rev",
+        "p3Lead", "p3Rev", "p4Lead", "p4Rev", "otherLead", "otherRev",
+        "seLead", "seRev", "daLead", "daRev", "xupLead", "xupRev"
+    ]
+    for bucket_map in (mkt_data_by_month, mkt_data_by_day):
+        for b in bucket_map.values():
+            b.setdefault("referLead", 0)
+            for rk in lead_rev_reset_keys:
+                b[rk] = 0
+
+    def dsp_to_prefix(dsp_val):
+        if dsp_val in ('P0', 'P1', 'P2', 'P3', 'P4'):
+            return dsp_val.lower()
+        return 'other'
+
+    # Aggregate Doanh thu (FUNiX Way) into mkt_data_by_month, mkt_data_by_day & sales_data_by_month
+    sales_dt_agg = {}
+    for row in dt_rows[1:]:
+        if len(row) < 6: continue
+        ngay_khop = (row[5] if len(row) > 5 else '').strip()
+        d_khop_obj = parse_vn_date(ngay_khop)
+        if not d_khop_obj: continue
+        m_key = d_khop_obj.strftime('%Y-%m')
+        d_key = d_khop_obj.strftime('%Y-%m-%d')
+
+        course = (row[2] if len(row) > 2 else '').strip()
+        khts = (row[15] if len(row) > 15 else '').strip()
+        raw_money = (row[4] if len(row) > 4 else '0').replace(',', '').replace('.', '')
+        try: so_tien = float(raw_money) if raw_money else 0
+        except ValueError: so_tien = 0
+
+        sp_ne = (row[17] if len(row) > 17 else '').strip()
+        hannix = norm_sale(row[7] if len(row) > 7 else '')
+        loai_nh = (row[6] if len(row) > 6 else '').strip().lower()
+
+        # Sales aggregation (all products: dtFW vs dtCross)
+        s_bucket = sales_dt_agg.setdefault(m_key, {}).setdefault(hannix, {
+            "dtFW": 0, "dtCross": 0, "dtTong": 0, "teTotal": 0, "teFW": 0
+        })
+        if sp_ne == 'FUNiX Way':
+            s_bucket["dtFW"] += so_tien
+            if so_tien > 0 and ('new' in loai_nh or 'upsell' in loai_nh):
+                s_bucket["teFW"] += 1
+        else:
+            s_bucket["dtCross"] += so_tien
+        s_bucket["dtTong"] += so_tien
+        if so_tien > 0:
+            s_bucket["teTotal"] += 1
+
+        # Marketing revenue aggregation (FUNiX Way only)
+        if sp_ne == 'FUNiX Way':
+            pref = dsp_to_prefix(get_dong_sp(course, khts))
+            mb = ensure_mkt_bucket(mkt_data_by_month, m_key, is_day=False)
+            db = ensure_mkt_bucket(mkt_data_by_day, d_key, is_day=True)
+            for b in (mb, db):
+                b["revenueAll"] += so_tien
+                b[f"{pref}Rev"] += so_tien
+                b["seRev"] = b["p1Rev"]
+                b["xupRev"] = b["p2Rev"]
+                b["daRev"] = b["p3Rev"]
+
+    # Reset Sales leadMKT/leadSeeding/leadKhac/dt*/teTotal/teFW before overriding from Raw Lead + Doanh thu
+    sales_lead_agg = {}
     print(f"\n[6/6] Đang tải dữ liệu sheet 'Raw Lead' & xây dựng OLAP Bundle...")
     raw_lead_rows = fetch_sheet_values(token, SPREADSHEET_DOANH_THU, "Raw Lead!A:X")
 
@@ -719,8 +803,60 @@ def main():
         mkt_channel_lead_by_month.setdefault(m_key, {})
         mkt_channel_lead_by_month[m_key][kenh_lead] = mkt_channel_lead_by_month[m_key].get(kenh_lead, 0) + 1
 
+        # Override Menu 2 Lead metrics from Raw Lead + Category
+        pref_lead = dsp_to_prefix(dsp)
+        mb = ensure_mkt_bucket(mkt_data_by_month, m_key, is_day=False)
+        db = ensure_mkt_bucket(mkt_data_by_day, d_key, is_day=True)
+        chan_field_map = {'QC': 'qcLead', 'Seeding': 'seedingLead', 'Organic': 'orgLead', 'Refer': 'referLead'}
+        c_field = chan_field_map.get(kenh_lead, 'orgLead')
+        for b in (mb, db):
+            b["totalLead"] += 1
+            b[c_field] += 1
+            b[f"{pref_lead}Lead"] += 1
+            b["seLead"] = b["p1Lead"]
+            b["xupLead"] = b["p2Lead"]
+            b["daLead"] = b["p3Lead"]
+
+        # Aggregate Sales Lead metrics from Raw Lead + Category
+        sl_b = sales_lead_agg.setdefault(m_key, {}).setdefault(h, {"leadMKT": 0, "leadSeeding": 0, "leadKhac": 0})
+        if kenh_lead == 'QC':
+            sl_b["leadMKT"] += 1
+        elif kenh_lead == 'Seeding':
+            sl_b["leadSeeding"] += 1
+        else:
+            sl_b["leadKhac"] += 1
+
     print(f"      -> Tổng hợp cơ cấu Loại Lead: {len(mkt_lead_types_by_month)} tháng và {len(mkt_lead_types_by_day)} ngày.")
     print(f"      -> Tổng hợp cơ cấu Nguồn Lead: {len(mkt_lead_sources_by_month)} tháng và {len(mkt_lead_sources_by_day)} ngày.")
+
+    # Merge Raw Lead + Doanh thu into sales_data_by_month (keeping clientTouch & crHotlead from hannix upto date)
+    all_sales_months = set(sales_data_by_month.keys()) | set(sales_dt_agg.keys()) | set(sales_lead_agg.keys())
+    for m_key in all_sales_months:
+        target = sales_data_by_month.setdefault(m_key, {})
+        dt_m = sales_dt_agg.get(m_key, {})
+        sl_m = sales_lead_agg.get(m_key, {})
+        all_names = set(target.keys()) | set(dt_m.keys()) | set(sl_m.keys())
+        for name in all_names:
+            if name not in target:
+                target[name] = {
+                    "name": name, "room": get_room(name),
+                    "leadTouch": 0, "clientTouch": 0, "leadMKT": 0, "leadSeeding": 0, "leadKhac": 0,
+                    "dtTong": 0, "dtFW": 0, "dtCross": 0, "teTotal": 0, "teFW": 0, "teMKT": 0, "teSeeding": 0,
+                    "crHotleadSum": 0, "crCount": 0
+                }
+            rec = target[name]
+            if name in sl_m:
+                rec["leadMKT"] = sl_m[name]["leadMKT"]
+                rec["leadSeeding"] = sl_m[name]["leadSeeding"]
+                rec["leadKhac"] = sl_m[name]["leadKhac"]
+                if rec["leadTouch"] == 0:
+                    rec["leadTouch"] = rec["leadMKT"] + rec["leadSeeding"] + rec["leadKhac"]
+            if name in dt_m:
+                rec["dtFW"] = dt_m[name]["dtFW"]
+                rec["dtCross"] = dt_m[name]["dtCross"]
+                rec["dtTong"] = dt_m[name]["dtTong"]
+                rec["teTotal"] = dt_m[name]["teTotal"]
+                rec["teFW"] = dt_m[name]["teFW"]
 
     # Auto-append unseen Nguồn thông tin (Col J) & MID (Col N) into Category sheet
     try:
