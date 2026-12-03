@@ -148,12 +148,40 @@ def parse_vn_date(s):
     if not s:
         return None
     part = str(s).strip().split(' ')[0]
-    for fmt in ('%d/%m/%Y', '%Y-%m-%d', '%d-%m-%Y'):
-        try:
-            return datetime.datetime.strptime(part, fmt).date()
-        except ValueError:
-            pass
+    if '-' in part:
+        pts = part.split('-')
+        if len(pts) == 3 and pts[0].isdigit() and pts[1].isdigit() and pts[2].isdigit():
+            if len(pts[0]) == 4:
+                y, m, d = int(pts[0]), int(pts[1]), int(pts[2])
+            else:
+                d, m, y = int(pts[0]), int(pts[1]), int(pts[2])
+            if m > 12 and d <= 12:
+                d, m = m, d
+            try: return datetime.date(y, m, d)
+            except ValueError: return None
+    if '/' in part:
+        pts = part.split('/')
+        if len(pts) == 3 and pts[0].isdigit() and pts[1].isdigit() and pts[2].isdigit():
+            a, b, c = int(pts[0]), int(pts[1]), int(pts[2])
+            if c >= 1000:
+                d, m, y = a, b, c
+            elif a >= 1000:
+                y, m, d = a, b, c
+            else:
+                d, m, y = a, b, 2000 + c
+            if m > 12 and d <= 12:
+                d, m = m, d
+            try: return datetime.date(y, m, d)
+            except ValueError: return None
     return None
+
+def format_vn_datetime(s, d_obj):
+    if not d_obj:
+        return s
+    parts = str(s).strip().split(' ', 1)
+    time_part = parts[1] if len(parts) > 1 else ''
+    d_str = d_obj.strftime('%d/%m/%Y')
+    return f"{d_str} {time_part}".strip()
 
 def merge_system_sources_to_master(token):
     print("\n[1.5/6] Đang kiểm tra & hợp nhất dữ liệu mới (>= 01/11/2026) từ 2 file hệ thống...")
@@ -199,6 +227,7 @@ def merge_system_sources_to_master(token):
                     continue
                 existing_lead_fallback.add((lc, chkd, d_str))
             padded = [(r[idx] if idx < len(r) else '') for idx in range(24)]
+            padded[23] = format_vn_datetime(d_str, d_obj)
             leads_to_append.append(padded)
 
         if leads_to_append:
@@ -632,10 +661,10 @@ def main():
         if len(r) <= 10: continue
         if r[10].strip() != 'FUNiX Way': continue  # Col K strictly == 'FUNiX Way'
         created_date = (r[23] if len(r) > 23 else '').strip()
-        parts = created_date.split(' ')[0].split('/')
-        if len(parts) < 3: continue
-        m_key = f"{parts[2]}-{parts[1].zfill(2)}"
-        d_key = f"{parts[2]}-{parts[1].zfill(2)}-{parts[0].zfill(2)}"
+        d_obj = parse_vn_date(created_date)
+        if not d_obj: continue
+        m_key = d_obj.strftime('%Y-%m')
+        d_key = d_obj.strftime('%Y-%m-%d')
 
         ch = (r[19] if len(r) > 19 else '').strip() or 'Other'
         ls = (r[20] if len(r) > 20 else '').strip() or 'Other'
@@ -972,6 +1001,12 @@ def main():
                     content
                 )
             else:
+                # Clear stale 'selected' inside globalMonthSelect before setting current month
+                g_start = content.find('<select id="globalMonthSelect"')
+                g_end = content.find('</select>', g_start)
+                if g_start != -1 and g_end != -1:
+                    g_block = content[g_start:g_end].replace(' selected ', ' ').replace(' selected>', '>')
+                    content = content[:g_start] + g_block + content[g_end:]
                 content = re.sub(
                     rf'<option value="{latest_m_key}"[^>]*>.*?</option>',
                     f'<option value="{latest_m_key}" selected class="bg-slate-900 font-bold text-sky-400">Tháng {latest_m_num:02d}/{latest_y_num} (Lũy kế đến {latest_day_str} - Hiện tại)</option>',
