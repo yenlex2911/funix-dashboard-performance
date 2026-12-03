@@ -877,13 +877,16 @@ def main():
             ]
         new_dt_records.append(r_copy)
 
-    # Sort lookups['m'] chronologically and re-index r[0] for lead & dt records
-    sorted_m = sorted(list(set(lookups['m'])))
-    old_to_new_m = {old_idx: sorted_m.index(m_val) for old_idx, m_val in enumerate(lookups['m'])}
+    # Sort lookups['m'] chronologically, remove any invalid month keys (>12), and re-index r[0]
+    valid_m_set = {m for m in lookups['m'] if re.match(r'^\d{4}-(0[1-9]|1[0-2])$', m)}
+    sorted_m = sorted(list(valid_m_set))
+    old_to_new_m = {old_idx: sorted_m.index(m_val) for old_idx, m_val in enumerate(lookups['m']) if m_val in valid_m_set}
+    new_lead_records = [r for r in new_lead_records if r[0] in old_to_new_m]
     for r in new_lead_records:
-        r[0] = old_to_new_m.get(r[0], r[0])
+        r[0] = old_to_new_m[r[0]]
+    new_dt_records = [r for r in new_dt_records if r[0] in old_to_new_m]
     for r in new_dt_records:
-        r[0] = old_to_new_m.get(r[0], r[0])
+        r[0] = old_to_new_m[r[0]]
     lookups['m'] = sorted_m
 
     olap_bundle_obj = {
