@@ -123,11 +123,14 @@ def main():
 
     # 1. Fetch Category sheet
     print(f"\n[2/6] Đang tải dữ liệu mapping từ tab 'Category' (GID: 770210720)...")
-    cat_rows = fetch_sheet_values(token, SPREADSHEET_DOANH_THU, "Category!A1:H100")
+    cat_rows = fetch_sheet_values(token, SPREADSHEET_DOANH_THU, "Category!A1:O300")
     category_map = {}
     sales_norm_map = {}
     sales_list = []
     room_map = {}
+    mid_role_map = {}
+    channel_rules_specific = {}
+    channel_rules_default = {}
 
     for r in cat_rows[1:]:
         prod = (r[0] if len(r) > 0 else '').strip()
@@ -135,6 +138,21 @@ def main():
         khts = (r[2] if len(r) > 2 else '').strip()
         sale = (r[6] if len(r) > 6 else '').strip()
         phong = (r[7] if len(r) > 7 else '').strip()
+        nguon_tt_rule = (r[9] if len(r) > 9 else '').strip()
+        mid_req_rule = (r[10] if len(r) > 10 else '').strip()
+        kenh_mkt_rule = (r[11] if len(r) > 11 else '').strip()
+        mid_name = (r[13] if len(r) > 13 else '').strip()
+        mid_role = (r[14] if len(r) > 14 else '').strip()
+
+        if mid_name and mid_role:
+            mid_role_map[mid_name.lower()] = mid_role
+
+        if nguon_tt_rule and kenh_mkt_rule:
+            if mid_req_rule:
+                for token_req in [t.strip().lower() for t in mid_req_rule.split(',') if t.strip()]:
+                    channel_rules_specific[(nguon_tt_rule.lower(), token_req)] = kenh_mkt_rule
+            else:
+                channel_rules_default[nguon_tt_rule.lower()] = kenh_mkt_rule
 
         if cat:
             if prod and prod != "Product": category_map[prod.lower()] = cat
@@ -176,6 +194,18 @@ def main():
 
     def get_room(sale):
         return room_map.get(sale.lower(), 'Khác')
+
+    def get_mkt_channel(nguon_tt, mid):
+        n_low = (nguon_tt or '').strip().lower()
+        m_low = (mid or '').strip().lower()
+        role_low = mid_role_map.get(m_low, '').lower()
+        if m_low and (n_low, m_low) in channel_rules_specific:
+            return channel_rules_specific[(n_low, m_low)]
+        if role_low and (n_low, role_low) in channel_rules_specific:
+            return channel_rules_specific[(n_low, role_low)]
+        if n_low in channel_rules_default:
+            return channel_rules_default[n_low]
+        return 'Organic'
 
     print(f"      -> Nạp thành công {len(category_map)} quy tắc mapping Category.")
     print(f"      -> Danh sách {len(sales_list)} Sales chuẩn từ Cột G: {sales_list}")
@@ -330,6 +360,8 @@ def main():
     mkt_lead_type_rev_by_month = {}
     mkt_lead_source_rev_by_day = {}
     mkt_lead_source_rev_by_month = {}
+    mkt_channel_rev_by_day = {}
+    mkt_channel_rev_by_month = {}
     total_valid_tx = 0
     for i in range(1, len(dt_rows)):
         row = dt_rows[i]
@@ -394,6 +426,13 @@ def main():
             mkt_lead_source_rev_by_day[day_key][nguon_tt] = mkt_lead_source_rev_by_day[day_key].get(nguon_tt, 0) + so_tien
             mkt_lead_source_rev_by_month.setdefault(month_key, {})
             mkt_lead_source_rev_by_month[month_key][nguon_tt] = mkt_lead_source_rev_by_month[month_key].get(nguon_tt, 0) + so_tien
+
+            mid_dt = (row[13] if len(row) > 13 else '').strip()
+            kenh_ch = get_mkt_channel(nguon_tt, mid_dt)
+            mkt_channel_rev_by_day.setdefault(day_key, {})
+            mkt_channel_rev_by_day[day_key][kenh_ch] = mkt_channel_rev_by_day[day_key].get(kenh_ch, 0) + so_tien
+            mkt_channel_rev_by_month.setdefault(month_key, {})
+            mkt_channel_rev_by_month[month_key][kenh_ch] = mkt_channel_rev_by_month[month_key].get(kenh_ch, 0) + so_tien
     print(f"      -> Nạp và chuẩn hóa thành công {total_valid_tx} giao dịch.")
 
     # 5. Fetch Raw Lead & Build OLAP Bundle
@@ -706,6 +745,8 @@ def main():
             app_data_obj['mktLeadTypeRevByMonth'] = mkt_lead_type_rev_by_month
             app_data_obj['mktLeadSourceRevByDay'] = mkt_lead_source_rev_by_day
             app_data_obj['mktLeadSourceRevByMonth'] = mkt_lead_source_rev_by_month
+            app_data_obj['mktChannelRevByDay'] = mkt_channel_rev_by_day
+            app_data_obj['mktChannelRevByMonth'] = mkt_channel_rev_by_month
             app_data_obj['salesDataByMonth'] = sales_data_by_month
             app_data_obj['dtTransactionsByMonth'] = dt_transactions_by_month
             app_data_obj['p1ReportData'] = p1_data
