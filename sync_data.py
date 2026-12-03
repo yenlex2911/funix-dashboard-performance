@@ -14,6 +14,7 @@ import sys
 import json
 import time
 import re
+import datetime
 import urllib.request
 import urllib.parse
 from google.oauth2 import service_account
@@ -39,6 +40,9 @@ GITHUB_REPO_DIR = CURRENT_DIR if os.path.exists(os.path.join(CURRENT_DIR, "index
 
 SPREADSHEET_DOANH_THU = "1vFoo_Oe3zOZMDGYGA0R-6rCIOvZ-n8Z2iKDhg2CJ6gs"
 SPREADSHEET_P1_REPORT = "1wgD_sas1F4-zq-ukey5pqALecFAl8jtYZD-uKq_pVT4"
+SPREADSHEET_SYS_ENROLLMENT = "1nS5NvVbrZfCRzG_qLcXB2E10x4z_8eMRsz9VEl5CuMY"
+SPREADSHEET_SYS_LEAD = "1Va5kVC2y7YOUyZw-Zqiu2w3X_RsDgsoM3sAaG5h6n_4"
+MERGE_CUTOFF_DATE = datetime.date(2026, 11, 1)
 
 SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets',
@@ -124,6 +128,134 @@ def append_sheet_values(token, spreadsheet_id, sheet_range, values):
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode('utf-8'))
 
+def append_rows_insert(token, spreadsheet_id, sheet_range, rows):
+    if not rows:
+        return
+    enc = urllib.parse.quote(sheet_range)
+    url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{enc}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS"
+    batch_size = 1500
+    for i in range(0, len(rows), batch_size):
+        chunk = rows[i:i + batch_size]
+        body = json.dumps({"values": chunk}, ensure_ascii=False).encode('utf-8')
+        req = urllib.request.Request(
+            url, data=body, method='POST',
+            headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            resp.read()
+
+def parse_vn_date(s):
+    if not s:
+        return None
+    part = str(s).strip().split(' ')[0]
+    for fmt in ('%d/%m/%Y', '%Y-%m-%d', '%d-%m-%Y'):
+        try:
+            return datetime.datetime.strptime(part, fmt).date()
+        except ValueError:
+            pass
+    return None
+
+def merge_system_sources_to_master(token):
+    print("\n[1.5/6] Đang kiểm tra & hợp nhất dữ liệu mới (>= 01/11/2026) từ 2 file hệ thống...")
+    try:
+        # 1. Merge Lead FUNiX Way -> Raw Lead
+        dst_raw = fetch_sheet_values(token, SPREADSHEET_DOANH_THU, "Raw Lead!A2:X")
+        existing_chkd = set()
+        existing_lead_fallback = set()
+        lead_lookup = {}
+        for r in dst_raw:
+            lc = (r[0] if len(r) > 0 else '').strip()
+            chkd = (r[1] if len(r) > 1 else '').strip()
+            ngay = (r[23] if len(r) > 23 else '').strip()
+            if chkd:
+                existing_chkd.add(chkd)
+                lead_lookup[chkd] = (
+                    (r[8] if len(r) > 8 else '').strip(),
+                    (r[11] if len(r) > 11 else '').strip(),
+                    ngay
+                )
+            existing_lead_fallback.add((lc, chkd, ngay))
+
+        src_lead = fetch_sheet_values(token, SPREADSHEET_SYS_LEAD, "Lead FUNiX Way!A2:X")
+        leads_to_append = []
+        for r in src_lead:
+            d_str = (r[23] if len(r) > 23 else '').strip()
+            d_obj = parse_vn_date(d_str)
+            if not d_obj or d_obj < MERGE_CUTOFF_DATE:
+                continue
+            lc = (r[0] if len(r) > 0 else '').strip()
+            chkd = (r[1] if len(r) > 1 else '').strip()
+            if chkd:
+                if chkd in existing_chkd:
+                    continue
+                existing_chkd.add(chkd)
+                lead_lookup[chkd] = (
+                    (r[8] if len(r) > 8 else '').strip(),
+                    (r[11] if len(r) > 11 else '').strip(),
+                    d_str
+                )
+            else:
+                if (lc, chkd, d_str) in existing_lead_fallback:
+                    continue
+                existing_lead_fallback.add((lc, chkd, d_str))
+            padded = [(r[idx] if idx < len(r) else '') for idx in range(24)]
+            leads_to_append.append(padded)
+
+        if leads_to_append:
+            append_rows_insert(token, SPREADSHEET_DOANH_THU, "Raw Lead!A:X", leads_to_append)
+        print(f"      -> Raw Lead: Đã nối thêm {len(leads_to_append)} bản ghi mới từ file hệ thống.")
+
+        # 2. Merge Daily enrollment -> Doanh thu
+        dst_dt = fetch_sheet_values(token, SPREADSHEET_DOANH_THU, "Doanh thu!A2:AC")
+        existing_dt_keys = set()
+        for r in dst_dt:
+            ma_nh = (r[0] if len(r) > 0 else '').strip()
+            ma_tp = (r[1] if len(r) > 1 else '').strip()
+            amt = str(parse_num(r[4] if len(r) > 4 else 0))
+            ngay_k = (r[5] if len(r) > 5 else '').strip()
+            existing_dt_keys.add((ma_nh, ma_tp, ngay_k, amt))
+
+        src_dt = fetch_sheet_values(token, SPREADSHEET_SYS_ENROLLMENT, "Daily enrollment!A2:Q")
+        dt_to_append = []
+        for r in src_dt:
+            ngay_k = (r[5] if len(r) > 5 else '').strip()
+            d_khop = parse_vn_date(ngay_k)
+            if not d_khop or d_khop < MERGE_CUTOFF_DATE:
+                continue
+            ma_nh = (r[0] if len(r) > 0 else '').strip()
+            ma_tp = (r[1] if len(r) > 1 else '').strip()
+            amt_num = parse_num(r[4] if len(r) > 4 else 0)
+            key = (ma_nh, ma_tp, ngay_k, str(amt_num))
+            if key in existing_dt_keys:
+                continue
+            existing_dt_keys.add(key)
+
+            lead_id = (r[10] if len(r) > 10 else '').strip()
+            khts_lead, doi_tuong, ngay_tao_lead = lead_lookup.get(lead_id, ('', '', ''))
+            d_lead = parse_vn_date(ngay_tao_lead)
+            cycle_days = max(0, (d_khop - d_lead).days) if (d_khop and d_lead) else 0
+
+            row_out = [''] * 29
+            for idx in range(14):
+                row_out[idx] = (r[idx] if idx < len(r) else '')
+            row_out[4] = amt_num
+            row_out[14] = khts_lead
+            row_out[15] = ''  # Loại KHTS NE (get_dong_sp tự fallback sang Khóa học)
+            row_out[16] = (r[14] if len(r) > 14 else '')  # Loại NE
+            row_out[17] = (r[15] if len(r) > 15 else '')  # Sản phẩm - NE
+            row_out[18] = (r[16] if len(r) > 16 else '')  # UTM-Content
+            row_out[19] = doi_tuong
+            row_out[26] = cycle_days
+            row_out[27] = ngay_tao_lead
+            row_out[28] = cycle_days
+            dt_to_append.append(row_out)
+
+        if dt_to_append:
+            append_rows_insert(token, SPREADSHEET_DOANH_THU, "Doanh thu!A:AC", dt_to_append)
+        print(f"      -> Doanh thu: Đã nối thêm {len(dt_to_append)} giao dịch mới từ file hệ thống.")
+    except Exception as ex:
+        print(f"      -> [Cảnh báo] Lỗi khi hợp nhất dữ liệu từ file hệ thống: {ex}")
+
 def main():
     print("=" * 70)
     print("  FUNIX WAY - TIẾN TRÌNH ĐỒNG BỘ DỮ LIỆU GOOGLE SHEETS TOÀN DIỆN V2")
@@ -131,6 +263,8 @@ def main():
     print("[1/6] Xác thực Google Service Account...")
     token = get_google_access_token()
     print("      -> Xác thực thành công!")
+
+    merge_system_sources_to_master(token)
 
     # 1. Fetch Category sheet
     print(f"\n[2/6] Đang tải dữ liệu mapping từ tab 'Category' (GID: 770210720)...")
