@@ -132,7 +132,7 @@ def append_rows_insert(token, spreadsheet_id, sheet_range, rows):
     if not rows:
         return
     enc = urllib.parse.quote(sheet_range)
-    url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{enc}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS"
+    url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{enc}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS"
     batch_size = 1500
     for i in range(0, len(rows), batch_size):
         chunk = rows[i:i + batch_size]
@@ -857,8 +857,9 @@ def main():
                     rec["leadTouch"] = rec["leadMKT"] + rec["leadSeeding"] + rec["leadKhac"] + rec["leadRefer"]
             if name in dt_m:
                 rec["dtFW"] = dt_m[name]["dtFW"]
-                rec["dtCross"] = dt_m[name]["dtCross"]
-                rec["dtTong"] = dt_m[name]["dtTong"]
+                if rec.get("dtCross", 0) == 0:
+                    rec["dtCross"] = dt_m[name]["dtCross"]
+                rec["dtTong"] = rec["dtFW"] + rec.get("dtCross", 0)
                 rec["teTotal"] = dt_m[name]["teTotal"]
                 rec["teFW"] = dt_m[name]["teFW"]
 
