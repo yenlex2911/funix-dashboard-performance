@@ -41,7 +41,7 @@ SPREADSHEET_DOANH_THU = "1vFoo_Oe3zOZMDGYGA0R-6rCIOvZ-n8Z2iKDhg2CJ6gs"
 SPREADSHEET_P1_REPORT = "1wgD_sas1F4-zq-ukey5pqALecFAl8jtYZD-uKq_pVT4"
 
 SCOPES = [
-    'https://www.googleapis.com/auth/spreadsheets.readonly',
+    'https://www.googleapis.com/auth/spreadsheets',
     'https://www.googleapis.com/auth/drive.readonly'
 ]
 
@@ -113,6 +113,17 @@ def fetch_sheet_values(token, spreadsheet_id, sheet_range):
             time.sleep(3)
     raise Exception(f"Lỗi đọc sheet {sheet_range}")
 
+def append_sheet_values(token, spreadsheet_id, sheet_range, values):
+    enc = urllib.parse.quote(sheet_range)
+    url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{enc}?valueInputOption=USER_ENTERED"
+    body = json.dumps({"values": values}, ensure_ascii=False).encode('utf-8')
+    req = urllib.request.Request(
+        url, data=body, method='PUT',
+        headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode('utf-8'))
+
 def main():
     print("=" * 70)
     print("  FUNIX WAY - TIẾN TRÌNH ĐỒNG BỘ DỮ LIỆU GOOGLE SHEETS TOÀN DIỆN V2")
@@ -131,8 +142,12 @@ def main():
     mid_role_map = {}
     channel_rules_specific = {}
     channel_rules_default = {}
+    existing_j_set = set()
+    existing_n_set = set()
+    last_j_row = 1
+    last_n_row = 1
 
-    for r in cat_rows[1:]:
+    for idx_cat, r in enumerate(cat_rows[1:], 2):
         prod = (r[0] if len(r) > 0 else '').strip()
         cat = (r[1] if len(r) > 1 else '').strip()
         khts = (r[2] if len(r) > 2 else '').strip()
@@ -143,6 +158,13 @@ def main():
         kenh_mkt_rule = (r[11] if len(r) > 11 else '').strip()
         mid_name = (r[13] if len(r) > 13 else '').strip()
         mid_role = (r[14] if len(r) > 14 else '').strip()
+
+        if nguon_tt_rule:
+            existing_j_set.add(nguon_tt_rule.lower())
+            last_j_row = idx_cat
+        if mid_name:
+            existing_n_set.add(mid_name.lower())
+            last_n_row = idx_cat
 
         if mid_name and mid_role:
             mid_role_map[mid_name.lower()] = mid_role
@@ -362,6 +384,8 @@ def main():
     mkt_lead_source_rev_by_month = {}
     mkt_channel_rev_by_day = {}
     mkt_channel_rev_by_month = {}
+    seen_nguon_tt = {}
+    seen_mids = {}
     total_valid_tx = 0
     for i in range(1, len(dt_rows)):
         row = dt_rows[i]
@@ -411,6 +435,14 @@ def main():
             dt_transactions_by_month[month_key] = []
         dt_transactions_by_month[month_key].append(tx)
         total_valid_tx += 1
+
+        if (row[17] if len(row) > 17 else '').strip() == 'FUNiX Way':
+            raw_ntt = (row[11] if len(row) > 11 else '').strip()
+            if raw_ntt and raw_ntt.lower() not in seen_nguon_tt:
+                seen_nguon_tt[raw_ntt.lower()] = raw_ntt
+            raw_mid_dt = (row[13] if len(row) > 13 else '').strip()
+            if raw_mid_dt and raw_mid_dt.lower() not in ('khác', 'other') and raw_mid_dt.lower() not in seen_mids:
+                seen_mids[raw_mid_dt.lower()] = raw_mid_dt
 
         if (row[17] if len(row) > 17 else '').strip() == 'FUNiX Way' and so_tien != 0:
             day_key = f"{parts[2].zfill(4)}-{parts[1].zfill(2)}-{parts[0].zfill(2)}"
@@ -476,6 +508,11 @@ def main():
         course = (r[8] if len(r) > 8 else '').strip()
         dsp = get_dong_sp(course, '')
         mid = (r[17] if len(r) > 17 else '').strip() or 'Khác'
+
+        if ch and ch.lower() not in seen_nguon_tt:
+            seen_nguon_tt[ch.lower()] = ch
+        if mid and mid.lower() not in ('khác', 'other') and mid.lower() not in seen_mids:
+            seen_mids[mid.lower()] = mid
         h = norm_sale(r[3] if len(r) > 3 else '')
         tg = (r[11] if len(r) > 11 else '').strip() or '(Hannix chưa chọn Đối tượng)'
         st = (r[18] if len(r) > 18 else '').strip() or 'L1 - Lead mới'
@@ -513,6 +550,24 @@ def main():
 
     print(f"      -> Tổng hợp cơ cấu Loại Lead: {len(mkt_lead_types_by_month)} tháng và {len(mkt_lead_types_by_day)} ngày.")
     print(f"      -> Tổng hợp cơ cấu Nguồn Lead: {len(mkt_lead_sources_by_month)} tháng và {len(mkt_lead_sources_by_day)} ngày.")
+
+    # Auto-append unseen Nguồn thông tin (Col J) & MID (Col N) into Category sheet
+    try:
+        new_j_vals = [[orig] for low, orig in seen_nguon_tt.items() if low not in existing_j_set]
+        if new_j_vals:
+            s_j = last_j_row + 1
+            e_j = s_j + len(new_j_vals) - 1
+            append_sheet_values(token, SPREADSHEET_DOANH_THU, f"Category!J{s_j}:J{e_j}", new_j_vals)
+            print(f"      -> Đã bổ sung {len(new_j_vals)} Nguồn thông tin mới vào Category!J{s_j}:J{e_j}")
+
+        new_n_vals = [[orig] for low, orig in seen_mids.items() if low not in existing_n_set]
+        if new_n_vals:
+            s_n = last_n_row + 1
+            e_n = s_n + len(new_n_vals) - 1
+            append_sheet_values(token, SPREADSHEET_DOANH_THU, f"Category!N{s_n}:N{e_n}", new_n_vals)
+            print(f"      -> Đã bổ sung {len(new_n_vals)} MID mới vào Category!N{s_n}:N{e_n}")
+    except Exception as ex:
+        print(f"      -> [Cảnh báo] Không thể tự động bổ sung Nguồn/MID mới vào Category: {ex}")
 
     new_dt_records = []
     # Build complete dt records covering all rows of sheet Doanh thu (including 2024 and beyond)
