@@ -698,7 +698,8 @@ def main():
         else:
             s_bucket["dtCross"] += so_tien
         s_bucket["dtTong"] += so_tien
-        if so_tien > 0:
+        is_excluded_te = ('refund' in loai_nh) or ('branding' in khts.lower()) or ('branding' in course.lower())
+        if not is_excluded_te:
             s_bucket["teTotal"] += 1
 
         # Marketing revenue aggregation (FUNiX Way only)
@@ -818,11 +819,13 @@ def main():
             b["daLead"] = b["p3Lead"]
 
         # Aggregate Sales Lead metrics from Raw Lead + Category
-        sl_b = sales_lead_agg.setdefault(m_key, {}).setdefault(h, {"leadMKT": 0, "leadSeeding": 0, "leadKhac": 0})
+        sl_b = sales_lead_agg.setdefault(m_key, {}).setdefault(h, {"leadMKT": 0, "leadSeeding": 0, "leadKhac": 0, "leadRefer": 0})
         if kenh_lead == 'QC':
             sl_b["leadMKT"] += 1
         elif kenh_lead == 'Seeding':
             sl_b["leadSeeding"] += 1
+        elif kenh_lead == 'Refer':
+            sl_b["leadRefer"] += 1
         else:
             sl_b["leadKhac"] += 1
 
@@ -840,7 +843,7 @@ def main():
             if name not in target:
                 target[name] = {
                     "name": name, "room": get_room(name),
-                    "leadTouch": 0, "clientTouch": 0, "leadMKT": 0, "leadSeeding": 0, "leadKhac": 0,
+                    "leadTouch": 0, "clientTouch": 0, "leadMKT": 0, "leadSeeding": 0, "leadKhac": 0, "leadRefer": 0,
                     "dtTong": 0, "dtFW": 0, "dtCross": 0, "teTotal": 0, "teFW": 0, "teMKT": 0, "teSeeding": 0,
                     "crHotleadSum": 0, "crCount": 0
                 }
@@ -849,8 +852,9 @@ def main():
                 rec["leadMKT"] = sl_m[name]["leadMKT"]
                 rec["leadSeeding"] = sl_m[name]["leadSeeding"]
                 rec["leadKhac"] = sl_m[name]["leadKhac"]
+                rec["leadRefer"] = sl_m[name]["leadRefer"]
                 if rec["leadTouch"] == 0:
-                    rec["leadTouch"] = rec["leadMKT"] + rec["leadSeeding"] + rec["leadKhac"]
+                    rec["leadTouch"] = rec["leadMKT"] + rec["leadSeeding"] + rec["leadKhac"] + rec["leadRefer"]
             if name in dt_m:
                 rec["dtFW"] = dt_m[name]["dtFW"]
                 rec["dtCross"] = dt_m[name]["dtCross"]
@@ -1114,6 +1118,11 @@ def main():
             app_data_obj['mktChannelRevByMonth'] = mkt_channel_rev_by_month
             app_data_obj['mktChannelLeadByDay'] = mkt_channel_lead_by_day
             app_data_obj['mktChannelLeadByMonth'] = mkt_channel_lead_by_month
+            app_data_obj['mktChannelConfig'] = {
+                'midRoleMap': mid_role_map,
+                'specific': {f"{k[0]}||{k[1]}": v for k, v in channel_rules_specific.items()},
+                'default': channel_rules_default
+            }
             app_data_obj['salesDataByMonth'] = sales_data_by_month
             app_data_obj['dtTransactionsByMonth'] = dt_transactions_by_month
             app_data_obj['p1ReportData'] = p1_data
