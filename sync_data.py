@@ -326,6 +326,10 @@ def main():
     print(f"\n[5/6] Đang tải dữ liệu sheet 'Doanh thu' (Menu 4 & OLAP)...")
     dt_rows = fetch_sheet_values(token, SPREADSHEET_DOANH_THU, "Doanh thu!A1:AC10000")
     dt_transactions_by_month = {}
+    mkt_lead_type_rev_by_day = {}
+    mkt_lead_type_rev_by_month = {}
+    mkt_lead_source_rev_by_day = {}
+    mkt_lead_source_rev_by_month = {}
     total_valid_tx = 0
     for i in range(1, len(dt_rows)):
         row = dt_rows[i]
@@ -375,6 +379,21 @@ def main():
             dt_transactions_by_month[month_key] = []
         dt_transactions_by_month[month_key].append(tx)
         total_valid_tx += 1
+
+        if (row[17] if len(row) > 17 else '').strip() == 'FUNiX Way' and so_tien != 0:
+            day_key = f"{parts[2].zfill(4)}-{parts[1].zfill(2)}-{parts[0].zfill(2)}"
+            nguon_tt = (row[11] if len(row) > 11 else '').strip() or 'Other'
+            nguon_lead = (row[12] if len(row) > 12 else '').strip() or 'Other'
+
+            mkt_lead_type_rev_by_day.setdefault(day_key, {})
+            mkt_lead_type_rev_by_day[day_key][nguon_lead] = mkt_lead_type_rev_by_day[day_key].get(nguon_lead, 0) + so_tien
+            mkt_lead_type_rev_by_month.setdefault(month_key, {})
+            mkt_lead_type_rev_by_month[month_key][nguon_lead] = mkt_lead_type_rev_by_month[month_key].get(nguon_lead, 0) + so_tien
+
+            mkt_lead_source_rev_by_day.setdefault(day_key, {})
+            mkt_lead_source_rev_by_day[day_key][nguon_tt] = mkt_lead_source_rev_by_day[day_key].get(nguon_tt, 0) + so_tien
+            mkt_lead_source_rev_by_month.setdefault(month_key, {})
+            mkt_lead_source_rev_by_month[month_key][nguon_tt] = mkt_lead_source_rev_by_month[month_key].get(nguon_tt, 0) + so_tien
     print(f"      -> Nạp và chuẩn hóa thành công {total_valid_tx} giao dịch.")
 
     # 5. Fetch Raw Lead & Build OLAP Bundle
@@ -683,6 +702,10 @@ def main():
             app_data_obj['mktLeadTypesByMonth'] = mkt_lead_types_by_month
             app_data_obj['mktLeadSourcesByDay'] = mkt_lead_sources_by_day
             app_data_obj['mktLeadSourcesByMonth'] = mkt_lead_sources_by_month
+            app_data_obj['mktLeadTypeRevByDay'] = mkt_lead_type_rev_by_day
+            app_data_obj['mktLeadTypeRevByMonth'] = mkt_lead_type_rev_by_month
+            app_data_obj['mktLeadSourceRevByDay'] = mkt_lead_source_rev_by_day
+            app_data_obj['mktLeadSourceRevByMonth'] = mkt_lead_source_rev_by_month
             app_data_obj['salesDataByMonth'] = sales_data_by_month
             app_data_obj['dtTransactionsByMonth'] = dt_transactions_by_month
             app_data_obj['p1ReportData'] = p1_data
