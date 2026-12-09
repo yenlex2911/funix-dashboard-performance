@@ -305,7 +305,7 @@
                     <!-- Build Version Badge -->
                     <span id="dashboardBuildBadge" class="hidden lg:inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-slate-900 border border-slate-800 text-[10px] text-slate-400 font-mono" title="Phiên bản Dashboard hiện tại">
                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                        <span id="buildVersionText">v2026.11.05.v10.4</span>
+                        <span id="buildVersionText">v2026.12.09.v10.5</span>
                     </span>
 
                     <!-- User Profile & Logout Badge -->
@@ -1163,6 +1163,29 @@
                                 <!-- Injected by JS -->
                             </tbody>
                         </table>
+                    </div>
+                </div>
+
+                <!-- Hàng 3: Biểu Đồ Line CPL Theo Từng Dòng Sản Phẩm -->
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                        <div>
+                            <h2 class="text-sm font-bold text-slate-200 flex items-center gap-2">
+                                <i data-lucide="activity" class="w-4 h-4 text-cyan-400"></i>
+                                <span id="mktTitleProductCplLine">Diễn Biến CPL Theo Từng Dòng Sản Phẩm (VNĐ/Lead)</span>
+                            </h2>
+                            <p class="text-[11px] text-slate-400 mt-0.5">So sánh xu hướng Chi phí trên mỗi Lead (CPL = Chi phí MKT / Số Lead) của từng dòng sản phẩm (Bấm vào tên SP trên chú thích để ẩn/hiện từng đường)</p>
+                        </div>
+                        <div class="flex items-center gap-2 self-start sm:self-center shrink-0">
+                            <span class="text-[11px] font-semibold text-slate-400" id="mktProductCplPeriodBadge">Kỳ chọn</span>
+                            <div class="inline-flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 text-[10px]">
+                                <button type="button" onclick="setMktProductCplGranularity('day')" id="btnMktProdCplDay" class="px-2.5 py-1 rounded font-semibold bg-sky-500 text-white transition-all">Theo Ngày</button>
+                                <button type="button" onclick="setMktProductCplGranularity('month')" id="btnMktProdCplMonth" class="px-2.5 py-1 rounded font-semibold text-slate-400 hover:text-white transition-all">Theo Tháng</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="h-80 relative">
+                        <canvas id="chartMktProductCplLine"></canvas>
                     </div>
                 </div>
             </section>
@@ -2391,6 +2414,8 @@
         let chartMktLeadRevenue = null;
         let chartMktLeadQuality = null;
         let chartMktMonthlyStacked = null;
+        let chartMktProductCplLine = null;
+        let mktProductCplGranularity = 'day'; // 'day' | 'month'
         let chartLoaiNhapHoc = null;
         let chartTopCourses = null;
 
@@ -5076,14 +5101,35 @@
             } else if (mode === 'range') {
                 mktGranularity = 'day';
             }
+            mktProductCplGranularity = mktGranularity;
             updateMktGranularityUI();
+            updateMktProductCplGranularityUI();
             renderMarketingTab();
         }
 
         function setMktGranularity(gran) {
             mktGranularity = gran;
+            mktProductCplGranularity = gran;
             updateMktGranularityUI();
+            updateMktProductCplGranularityUI();
             renderMarketingTab();
+        }
+
+        function setMktProductCplGranularity(gran) {
+            mktProductCplGranularity = gran;
+            updateMktProductCplGranularityUI();
+            renderMktProductCplLineChart();
+        }
+        window.setMktProductCplGranularity = setMktProductCplGranularity;
+
+        function updateMktProductCplGranularityUI() {
+            const btnDay = document.getElementById('btnMktProdCplDay');
+            const btnMonth = document.getElementById('btnMktProdCplMonth');
+            if (!btnDay || !btnMonth) return;
+            const activeCls = 'px-2.5 py-1 rounded font-semibold bg-sky-500 text-white transition-all';
+            const idleCls = 'px-2.5 py-1 rounded font-semibold text-slate-400 hover:text-white transition-all';
+            btnDay.className = (mktProductCplGranularity === 'day') ? activeCls : idleCls;
+            btnMonth.className = (mktProductCplGranularity === 'month') ? activeCls : idleCls;
         }
 
         function updateMktGranularityUI() {
@@ -5959,7 +6005,219 @@
                 tbody.innerHTML = rowsHtml + totalRowHtml;
             }
 
+            // =========================================================
+            // 10. BIỂU ĐỒ LINE CPL THEO TỪNG DÒNG SẢN PHẨM (NGÀY / THÁNG)
+            // =========================================================
+            renderMktProductCplLineChart();
+
             if (window.lucide) lucide.createIcons();
+        }
+
+        function renderMktProductCplLineChart() {
+            updateMktProductCplGranularityUI();
+            const canvasEl = document.getElementById('chartMktProductCplLine');
+            if (!canvasEl) return;
+            if (chartMktProductCplLine) chartMktProductCplLine.destroy();
+            const ctxCplLine = canvasEl.getContext('2d');
+            if (!ctxCplLine) return;
+
+            const prodDefs = [
+                { key: 'p0', altKey: null, label: 'P0 - Wings', color: '#ec4899' },
+                { key: 'p1', altKey: 'se', label: 'P1 - SE', color: '#38bdf8' },
+                { key: 'p2', altKey: 'xup', label: 'P2 - xUP', color: '#10b981' },
+                { key: 'p3', altKey: 'da', label: 'P3 - IT & Data', color: '#818cf8' },
+                { key: 'p4', altKey: null, label: 'P4 - Fintech/Cert', color: '#f59e0b' },
+                { key: 'other', altKey: null, label: 'Other', color: '#94a3b8' }
+            ];
+
+            const allDayKeys = Object.keys(APP_DATA.mktDataByDay || {}).sort();
+            const activeDayKeys = allDayKeys.filter(d => {
+                const r = APP_DATA.mktDataByDay[d];
+                return r && ((r.totalLead || 0) > 0 || (r.cost || 0) > 0 || (r.revenueAll || 0) > 0);
+            });
+            const latestActiveDay = activeDayKeys.length > 0 ? activeDayKeys[activeDayKeys.length - 1] : '';
+            const latestActiveMonth = latestActiveDay ? latestActiveDay.slice(0, 7) : '';
+
+            let cplLabels = [];
+            let bucketRows = [];
+            let badgeLabel = '';
+
+            if (mktProductCplGranularity === 'day') {
+                let targetDays = [];
+                if (mktCycleMode === 'month') {
+                    targetDays = allDayKeys.filter(d => d.startsWith(mktSelectedMonth) && (!latestActiveDay || d <= latestActiveDay));
+                    if (targetDays.length === 0) targetDays = allDayKeys.filter(d => d.startsWith(mktSelectedMonth));
+                    badgeLabel = `Tháng ${mktSelectedMonth.slice(5)}/${mktSelectedMonth.slice(0, 4)} (Theo Ngày)`;
+                } else if (mktCycleMode === 'year') {
+                    if (mktSelectedYear === 'ALL') {
+                        const firstActiveDay = activeDayKeys.length > 0 ? activeDayKeys[0] : '';
+                        targetDays = allDayKeys.filter(d => (!firstActiveDay || d >= firstActiveDay) && (!latestActiveDay || d <= latestActiveDay));
+                        badgeLabel = 'Toàn bộ 2025 - 2026 (Theo Ngày)';
+                    } else {
+                        targetDays = allDayKeys.filter(d => d.startsWith(mktSelectedYear) && (!latestActiveDay || d <= latestActiveDay));
+                        badgeLabel = `Cả năm ${mktSelectedYear} (Theo Ngày)`;
+                    }
+                } else if (mktCycleMode === 'range') {
+                    targetDays = allDayKeys.filter(d => d >= mktDateFrom && d <= mktDateTo && (!latestActiveDay || d <= latestActiveDay));
+                    const fD = mktDateFrom ? `${mktDateFrom.slice(8, 10)}/${mktDateFrom.slice(5, 7)}/${mktDateFrom.slice(0, 4)}` : '';
+                    const tD = mktDateTo ? `${mktDateTo.slice(8, 10)}/${mktDateTo.slice(5, 7)}/${mktDateTo.slice(0, 4)}` : '';
+                    badgeLabel = `Từ ${fD} đến ${tD} (Theo Ngày)`;
+                }
+
+                const showYearInDay = (mktCycleMode === 'year' && mktSelectedYear === 'ALL');
+                targetDays.forEach(d => {
+                    const row = APP_DATA.mktDataByDay[d] || {};
+                    cplLabels.push(showYearInDay ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : `${d.slice(8, 10)}/${d.slice(5, 7)}`);
+                    bucketRows.push(row);
+                });
+            } else {
+                const allMonthKeys = Object.keys(APP_DATA.mktDataByMonth || {}).filter(m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m)).sort();
+                if (mktCycleMode === 'month') {
+                    const targetYear = mktSelectedMonth.slice(0, 4);
+                    const targetMonths = allMonthKeys.filter(m => m.startsWith(targetYear) && (!latestActiveMonth || m <= latestActiveMonth));
+                    badgeLabel = `Năm ${targetYear} (Theo Tháng)`;
+                    targetMonths.forEach(m => {
+                        cplLabels.push(`${m.slice(5)}/${m.slice(2, 4)}`);
+                        bucketRows.push(APP_DATA.mktDataByMonth[m] || {});
+                    });
+                } else if (mktCycleMode === 'year') {
+                    const targetMonths = (mktSelectedYear === 'ALL')
+                        ? allMonthKeys.filter(m => m >= '2025-01' && (!latestActiveMonth || m <= latestActiveMonth))
+                        : allMonthKeys.filter(m => m.startsWith(mktSelectedYear) && (!latestActiveMonth || m <= latestActiveMonth));
+                    badgeLabel = `${mktSelectedYear === 'ALL' ? 'Toàn bộ 2025 - 2026' : 'Cả năm ' + mktSelectedYear} (Theo Tháng)`;
+                    targetMonths.forEach(m => {
+                        cplLabels.push(`${m.slice(5)}/${m.slice(2, 4)}`);
+                        bucketRows.push(APP_DATA.mktDataByMonth[m] || {});
+                    });
+                } else if (mktCycleMode === 'range') {
+                    const startM = (mktDateFrom || '').slice(0, 7);
+                    const endM = (mktDateTo || '').slice(0, 7);
+                    if (startM && startM === endM) {
+                        const targetYear = startM.slice(0, 4);
+                        const targetMonths = allMonthKeys.filter(m => m.startsWith(targetYear) && (!latestActiveMonth || m <= latestActiveMonth));
+                        badgeLabel = `Năm ${targetYear} (Theo Tháng)`;
+                        targetMonths.forEach(m => {
+                            cplLabels.push(`${m.slice(5)}/${m.slice(2, 4)}`);
+                            bucketRows.push(APP_DATA.mktDataByMonth[m] || {});
+                        });
+                    } else {
+                        const rangeDays = allDayKeys.filter(d => d >= mktDateFrom && d <= mktDateTo && (!latestActiveDay || d <= latestActiveDay));
+                        const monthAgg = {};
+                        rangeDays.forEach(d => {
+                            const m = d.slice(0, 7);
+                            const r = APP_DATA.mktDataByDay[d] || {};
+                            if (!monthAgg[m]) monthAgg[m] = {};
+                            prodDefs.forEach(p => {
+                                const cVal = r[p.key + 'Cost'] || (p.altKey ? r[p.altKey + 'Cost'] : 0) || 0;
+                                const lVal = r[p.key + 'Lead'] || (p.altKey ? r[p.altKey + 'Lead'] : 0) || 0;
+                                monthAgg[m][p.key + 'Cost'] = (monthAgg[m][p.key + 'Cost'] || 0) + cVal;
+                                monthAgg[m][p.key + 'Lead'] = (monthAgg[m][p.key + 'Lead'] || 0) + lVal;
+                            });
+                        });
+                        const aggMonthKeys = Object.keys(monthAgg).sort();
+                        const fD = mktDateFrom ? `${mktDateFrom.slice(8, 10)}/${mktDateFrom.slice(5, 7)}/${mktDateFrom.slice(0, 4)}` : '';
+                        const tD = mktDateTo ? `${mktDateTo.slice(8, 10)}/${mktDateTo.slice(5, 7)}/${mktDateTo.slice(0, 4)}` : '';
+                        badgeLabel = `Từ ${fD} đến ${tD} (Theo Tháng)`;
+                        aggMonthKeys.forEach(m => {
+                            cplLabels.push(`${m.slice(5)}/${m.slice(2, 4)}`);
+                            bucketRows.push(monthAgg[m]);
+                        });
+                    }
+                }
+            }
+
+            const titleEl = document.getElementById('mktTitleProductCplLine');
+            if (titleEl) {
+                titleEl.textContent = `Diễn Biến CPL Theo Từng Dòng Sản Phẩm theo ${mktProductCplGranularity === 'day' ? 'Ngày' : 'Tháng'} (VNĐ/Lead)`;
+            }
+            const badgeEl = document.getElementById('mktProductCplPeriodBadge');
+            if (badgeEl) {
+                badgeEl.textContent = badgeLabel;
+            }
+
+            const datasets = prodDefs.map(p => {
+                const dataPoints = [];
+                const metaPoints = [];
+                bucketRows.forEach(r => {
+                    const cost = r[p.key + 'Cost'] || (p.altKey ? r[p.altKey + 'Cost'] : 0) || 0;
+                    const lead = r[p.key + 'Lead'] || (p.altKey ? r[p.altKey + 'Lead'] : 0) || 0;
+                    const cpl = lead > 0 ? Math.round(cost / lead) : 0;
+                    dataPoints.push(cpl);
+                    metaPoints.push({ cost, lead });
+                });
+                return {
+                    label: p.label,
+                    data: dataPoints,
+                    _meta: metaPoints,
+                    borderColor: p.color,
+                    backgroundColor: p.color + '1a',
+                    pointBackgroundColor: p.color,
+                    pointBorderColor: '#0f172a',
+                    pointBorderWidth: cplLabels.length > 35 ? 0 : 1.5,
+                    borderWidth: 2.2,
+                    tension: 0.25,
+                    pointRadius: cplLabels.length > 35 ? 1.5 : 3.5,
+                    pointHoverRadius: 6,
+                    fill: false
+                };
+            });
+
+            chartMktProductCplLine = new Chart(ctxCplLine, {
+                type: 'line',
+                data: {
+                    labels: cplLabels,
+                    datasets: datasets
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    scales: {
+                        x: {
+                            ticks: { color: '#94a3b8', font: { size: 10 }, maxRotation: 45 },
+                            grid: { display: false }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: {
+                                color: '#94a3b8',
+                                font: { size: 10 },
+                                callback: v => v >= 1000 ? Math.round(v / 1000).toLocaleString('vi-VN') + 'k' : Math.round(v).toLocaleString('vi-VN') + ' đ'
+                            },
+                            grid: { color: 'rgba(51, 65, 85, 0.3)' },
+                            title: { display: true, text: 'CPL (VNĐ / Lead)', color: '#cbd5e1', font: { size: 11 } }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            labels: { color: '#cbd5e1', font: { size: 11 }, usePointStyle: true, pointStyle: 'circle', boxWidth: 8, padding: 14 }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => {
+                                    const val = Math.round(ctx.parsed.y || 0);
+                                    const meta = (ctx.dataset._meta && ctx.dataset._meta[ctx.dataIndex]) || { cost: 0, lead: 0 };
+                                    return `${ctx.dataset.label}: ${val.toLocaleString('vi-VN')} đ/lead (CP: ${formatVnCurrency(meta.cost)} | ${meta.lead.toLocaleString('vi-VN')} lead)`;
+                                },
+                                afterBody: items => {
+                                    if (!items || items.length === 0) return '';
+                                    const idx = items[0].dataIndex;
+                                    let sumCost = 0;
+                                    let sumLead = 0;
+                                    items.forEach(it => {
+                                        const meta = (it.dataset._meta && it.dataset._meta[idx]) || { cost: 0, lead: 0 };
+                                        sumCost += meta.cost;
+                                        sumLead += meta.lead;
+                                    });
+                                    const avgCpl = sumLead > 0 ? Math.round(sumCost / sumLead) : 0;
+                                    return `-------------------\nCPL TB Chung: ${avgCpl.toLocaleString('vi-VN')} đ/lead (Tổng CP: ${formatVnCurrency(sumCost)} | ${sumLead.toLocaleString('vi-VN')} lead)`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
         }
 
         // ==========================================
@@ -8189,7 +8447,7 @@
             if (window.lucide) lucide.createIcons();
         }
 
-        const CURRENT_APP_BUILD = "v2026.11.05.v10.4";
+        const CURRENT_APP_BUILD = "v2026.12.09.v10.5";
 
         function forceClearCacheAndReload() {
             try {
